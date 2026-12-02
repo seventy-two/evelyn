@@ -152,7 +152,7 @@ func main() {
 		nflAPI: &service.Service{
 			TargetURL: *app.String(cli.StringOpt{
 				Name:   "NFLURL",
-				Value:  "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
+				Value:  "https://site.web.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
 				EnvVar: "NFL_API_URL",
 			}),
 		},
