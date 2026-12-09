@@ -134,6 +134,16 @@ func TestRaidWithoutRareDropsIsRed(t *testing.T) {
 	assert.Empty(t, e.Fields)
 }
 
+func TestVariantKills(t *testing.T) {
+	var k Kill
+	require.NoError(t, json.Unmarshal([]byte(`{"kind":"ladder","boss":"Mecha-Bush","user":"dk","drops":[{"name":"dk","item":"Junk Railgun","rarity":0}]}`), &k))
+	assert.Equal(t, "dk beat Mecha-Bush", embed(k).Title)
+	require.NoError(t, json.Unmarshal([]byte(`{"kind":"ladder","boss":"Void-Putin","user":"dk","drops":[{"name":"dk","item":"Mythic Railgun","rarity":6,"color":"#e65a5a","notable":true}]}`), &k))
+	e := embed(k)
+	assert.Equal(t, "dk beat Void-Putin and found a Mythic Railgun", e.Title)
+	assert.Equal(t, 0xe65a5a, e.Color)
+}
+
 func TestArticle(t *testing.T) {
 	assert.Equal(t, "a Mythic weapon", article("Mythic weapon"))
 	assert.Equal(t, "an Ultimate pet", article("Ultimate pet"))

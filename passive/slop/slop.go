@@ -1,6 +1,6 @@
 // Package slop posts Slopmaster's news to Discord: every raid kill, and
-// any very rare drop (Mythic or better, Wikidle's tiers) from a player's own
-// bosses. slopmaster decides which kills are worth a post; this just follows
+// any very rare drop (Mythic or better, Wikidle's tiers) or variant kill
+// (Mega-, Mecha-, Nuclear-, Void-) from a player's own bosses. slopmaster decides which kills are worth a post; this just follows
 // its list.
 package slop
 
@@ -180,8 +180,17 @@ func embed(k Kill) *discordgo.MessageEmbed {
 			finds = append(finds, article(d.Item))
 		}
 	}
-	e.Title = fmt.Sprintf("%s found %s", k.User, strings.Join(finds, " and "))
-	e.Description = "Dropped by " + k.Boss
+	// A variant kill ("Mecha-Bush") is news by itself; a very rare find too.
+	variant := strings.Contains(k.Boss, "-")
+	switch {
+	case len(finds) == 0:
+		e.Title = fmt.Sprintf("%s beat %s", k.User, k.Boss)
+	case variant:
+		e.Title = fmt.Sprintf("%s beat %s and found %s", k.User, k.Boss, strings.Join(finds, " and "))
+	default:
+		e.Title = fmt.Sprintf("%s found %s", k.User, strings.Join(finds, " and "))
+		e.Description = "Dropped by " + k.Boss
+	}
 	e.Footer = &discordgo.MessageEmbedFooter{Text: "/slop to see your own boss and loot"}
 	return e
 }
