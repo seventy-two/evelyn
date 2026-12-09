@@ -31,15 +31,22 @@ func (f fakeStore) SetValue(key string, v interface{}) error {
 const kills = `[
  {"id":3,"kind":"raid","boss":"Raid boss 1","top":[{"name":"Megz","dmg":2100},{"name":"dk","dmg":900}],
   "drops":[{"name":"Megz","item":"Mythic trinket","rarity":6,"rarity_name":"Mythic","color":"#e65a5a","notable":true},
-           {"name":"dk","item":"Common weapon","rarity":1,"rarity_name":"Common","color":"#d8e4ff"}]},
+           {"name":"dk","item":"Common weapon","rarity":1,"rarity_name":"Common","color":"#d8e4ff"}],
+  "next":{"name":"Tony Blair","hp":4200,"weak_text":"Weak to replies","blurb":"Forty-five minutes","sprite":"/bosses/blair.png"}},
  {"id":5,"kind":"ladder","boss":"Boss 5","user":"dk","top":[{"name":"dk","dmg":3200}],
   "drops":[{"name":"dk","item":"Ancient armour","rarity":7,"rarity_name":"Ancient","color":"#46c7c7","notable":true}]}
 ]`
+
+const raidNow = `{"name":"Thatcher","hp":3000,"weak_text":"Weak to long messages","blurb":"Milk snatcher","sprite":"/bosses/thatcher.png","channel":"#idiots"}`
 
 func TestTickPostsAfterCursor(t *testing.T) {
 	var asked []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Slop-DB", "db1")
+		if r.URL.Path == "/raid" {
+			w.Write([]byte(raidNow))
+			return
+		}
 		asked = append(asked, r.URL.String())
 		if r.URL.Query().Get("after") == "0" {
 			w.Write([]byte(kills))
@@ -55,12 +62,23 @@ func TestTickPostsAfterCursor(t *testing.T) {
 		send: func(m *discordgo.MessageSend) error { sent = append(sent, m); return nil }}
 
 	require.NoError(t, p.tick())
-	require.Len(t, sent, 2)
+	require.Len(t, sent, 3, "the intro, then the two kills")
+	intro := sent[0].Embeds[0]
+	assert.Equal(t, "Slopmaster is live", intro.Title)
+	assert.Contains(t, intro.Description, "in #idiots")
+	assert.Contains(t, intro.Description, "/slop")
+	assert.Contains(t, intro.Fields[0].Value, "**Thatcher**")
+	assert.Contains(t, intro.Fields[0].Value, "3,000 HP · Weak to long messages")
+	assert.Equal(t, PublicURL+"/bosses/thatcher.png", intro.Thumbnail.URL)
+	sent = sent[1:]
 	raid := sent[0].Embeds[0]
 	assert.Equal(t, "Raid boss 1 defeated", raid.Title)
 	assert.Equal(t, "1. Megz: 2,100\n2. dk: 900", raid.Description)
-	require.Len(t, raid.Fields, 1)
 	assert.Equal(t, "Megz: **Mythic trinket**", raid.Fields[0].Value, "only very rare drops are listed")
+	require.Len(t, raid.Fields, 2)
+	assert.Equal(t, "Next up", raid.Fields[1].Name)
+	assert.Contains(t, raid.Fields[1].Value, "**Tony Blair**")
+	assert.Equal(t, PublicURL+"/bosses/blair.png", raid.Thumbnail.URL)
 	assert.Equal(t, 0xe65a5a, raid.Color)
 	find := sent[1].Embeds[0]
 	assert.Equal(t, "dk found an Ancient armour", find.Title)
@@ -68,13 +86,17 @@ func TestTickPostsAfterCursor(t *testing.T) {
 	assert.Equal(t, 0x46c7c7, find.Color)
 
 	require.NoError(t, p.tick())
-	assert.Len(t, sent, 2, "nothing new")
+	assert.Len(t, sent, 2, "nothing new, and no second intro")
 	assert.Equal(t, []string{"/kills?after=0", "/kills?after=0", "/kills?after=5"}, asked, "the first call finds a new database")
 }
 
 func TestTickStartsAgainOnANewDatabase(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Slop-DB", "db2")
+		if r.URL.Path == "/raid" {
+			w.Write([]byte(raidNow))
+			return
+		}
 		if r.URL.Query().Get("after") == "0" {
 			w.Write([]byte(kills))
 			return
@@ -88,7 +110,7 @@ func TestTickStartsAgainOnANewDatabase(t *testing.T) {
 	p := &poster{config: &Service{URL: srv.URL, Store: store}, client: srv.Client(),
 		send: func(m *discordgo.MessageSend) error { sent++; return nil }}
 	require.NoError(t, p.tick())
-	assert.Equal(t, 2, sent)
+	assert.Equal(t, 3, sent, "an intro for the new game, then its kills")
 	var cur cursor
 	_, err := store.GetValue(cursorKey, &cur)
 	require.NoError(t, err)
@@ -98,6 +120,10 @@ func TestTickStartsAgainOnANewDatabase(t *testing.T) {
 func TestTickRetriesAFailedPost(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Slop-DB", "db1")
+		if r.URL.Path == "/raid" {
+			w.Write([]byte(raidNow))
+			return
+		}
 		if r.URL.Query().Get("after") == "0" {
 			w.Write([]byte(kills))
 			return
@@ -123,7 +149,7 @@ func TestTickRetriesAFailedPost(t *testing.T) {
 	assert.Zero(t, cur.After, "nothing posted yet")
 	fail = false
 	require.NoError(t, p.tick())
-	assert.Equal(t, 2, sent)
+	assert.Equal(t, 3, sent, "the intro and both kills, once Discord is back")
 }
 
 func TestRaidWithoutRareDropsIsRed(t *testing.T) {

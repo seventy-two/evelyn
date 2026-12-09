@@ -43,6 +43,16 @@ type Store interface {
 	SetValue(key string, v interface{}) error
 }
 
+// Boss is a raid boss as slopmaster describes it.
+type Boss struct {
+	Name     string `json:"name"`
+	HP       int64  `json:"hp"`
+	WeakText string `json:"weak_text"`
+	Blurb    string `json:"blurb"`
+	Sprite   string `json:"sprite"` // a path on the game's site
+	Channel  string `json:"channel"`
+}
+
 // Kill is one of slopmaster's announced kills.
 type Kill struct {
 	ID   int64  `json:"id"`
@@ -61,6 +71,7 @@ type Kill struct {
 		Color      string `json:"color"` // #rrggbb
 		Notable    bool   `json:"notable"`
 	} `json:"drops"`
+	Next *Boss `json:"next"` // raid kills: who's up now
 }
 
 type poster struct {
@@ -104,7 +115,11 @@ func (p *poster) tick() error {
 		return err
 	}
 	if db != cur.DB {
-		// A new database: its kills start again from 1.
+		// A new game: say hello with the raid boss that's up, then follow
+		// its kills from the start.
+		if err := p.intro(); err != nil {
+			return err // try again next time
+		}
 		cur = cursor{DB: db}
 		if kills, _, err = p.fetch(0); err != nil {
 			return err
@@ -123,6 +138,64 @@ func (p *poster) tick() error {
 		}
 	}
 	return nil
+}
+
+// intro posts the launch message: what the game is, /slop, and the raid boss.
+func (p *poster) intro() error {
+	resp, err := p.client.Get(strings.TrimSuffix(p.config.URL, "/") + "/raid")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("raid: %s", resp.Status)
+	}
+	var b Boss
+	if err := json.NewDecoder(resp.Body).Decode(&b); err != nil {
+		return fmt.Errorf("raid: %w", err)
+	}
+	return p.send(&discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{introEmbed(b)}})
+}
+
+func introEmbed(b Boss) *discordgo.MessageEmbed {
+	channel := b.Channel
+	if channel == "" {
+		channel = "this channel"
+	}
+	e := &discordgo.MessageEmbed{
+		Title: "Slopmaster is live",
+		URL:   PublicURL,
+		Color: 0xe5564d,
+		Description: fmt.Sprintf("Every message you send in %s hits the raid boss, and your own boss, for its length in characters. "+
+			"Bosses drop loot: magic weapons (some cursed), Weapons of Power, power-ups, chests and very rare pets.\n\n"+
+			"Type **/slop** to get your own page.", channel),
+		Fields: []*discordgo.MessageEmbedField{bossField("Raid boss up now", b)},
+	}
+	if t := thumb(b); t != nil {
+		e.Thumbnail = t
+	}
+	return e
+}
+
+// bossField describes a boss: name, blurb, hit points and weakness.
+func bossField(title string, b Boss) *discordgo.MessageEmbedField {
+	lines := []string{"**" + b.Name + "**"}
+	if b.Blurb != "" {
+		lines = append(lines, "*"+b.Blurb+"*")
+	}
+	weak := b.WeakText
+	if weak == "" {
+		weak = "No weakness"
+	}
+	lines = append(lines, fmt.Sprintf("%s HP · %s", commas(b.HP), weak))
+	return &discordgo.MessageEmbedField{Name: title, Value: strings.Join(lines, "\n")}
+}
+
+func thumb(b Boss) *discordgo.MessageEmbedThumbnail {
+	if b.Sprite == "" {
+		return nil
+	}
+	return &discordgo.MessageEmbedThumbnail{URL: PublicURL + b.Sprite}
 }
 
 // fetch gets the kills after a kill ID, and the database's ID.
@@ -170,7 +243,12 @@ func embed(k Kill) *discordgo.MessageEmbed {
 		e.Description = strings.Join(top, "\n")
 		e.Footer = &discordgo.MessageEmbedFooter{Text: "Loot for everyone who hit it. /slop to see yours"}
 		if len(drops) > 0 {
-			e.Fields = []*discordgo.MessageEmbedField{{Name: "Very rare drops", Value: strings.Join(drops, "\n")}}
+			e.Fields = append(e.Fields, &discordgo.MessageEmbedField{Name: "Very rare drops", Value: strings.Join(drops, "\n")})
+		}
+		// One post per raid kill: who died, and who's up next.
+		if k.Next != nil {
+			e.Fields = append(e.Fields, bossField("Next up", *k.Next))
+			e.Thumbnail = thumb(*k.Next)
 		}
 		return e
 	}
