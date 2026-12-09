@@ -1,12 +1,14 @@
-// Package slop posts Slopmaster's boss kills to Discord: every raid kill,
-// and players' milestone ladder kills and big drops. slopmaster decides
-// which kills are worth a post; this just follows its list.
+// Package slop posts Slopmaster's news to Discord: every raid kill, and
+// any very rare drop (Mythic or better, Wikidle's tiers) from a player's own
+// bosses. slopmaster decides which kills are worth a post; this just follows
+// its list.
 package slop
 
 import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,10 +54,12 @@ type Kill struct {
 		Dmg  int64  `json:"dmg"`
 	} `json:"top"`
 	Drops []struct {
-		Name   string `json:"name"`
-		Item   string `json:"item"`
-		Rarity int    `json:"rarity"`
-		Slot   string `json:"slot"`
+		Name       string `json:"name"`
+		Item       string `json:"item"`
+		Rarity     int    `json:"rarity"`
+		RarityName string `json:"rarity_name"`
+		Color      string `json:"color"` // #rrggbb
+		Notable    bool   `json:"notable"`
 	} `json:"drops"`
 }
 
@@ -138,22 +142,24 @@ func (p *poster) fetch(after int64) ([]Kill, string, error) {
 	return kills, resp.Header.Get("X-Slop-DB"), nil
 }
 
-var rarityNames = []string{"Common", "Uncommon", "Rare", "Epic", "Legendary"}
-
-// rarityColours match the page's rarity colours (dark theme).
-var rarityColours = []int{0xa19dad, 0x5fcf6c, 0x64a6ff, 0xc08bff, 0xffa23f}
-
-// embed is the post for a kill. A raid kill lists the top damage and the
-// notable drops (Rare or better, and pets); a ladder kill names the player.
+// embed is the post for a kill. A raid kill lists the top damage and any
+// very rare drops; a ladder kill is a very rare find. The embed takes the
+// rarest drop's colour.
 func embed(k Kill) *discordgo.MessageEmbed {
 	e := &discordgo.MessageEmbed{URL: PublicURL, Color: 0xe5564d}
 	best := -1
 	var drops []string
 	for _, d := range k.Drops {
-		if d.Rarity >= 2 || d.Slot == "pet" || k.Kind == "ladder" {
-			drops = append(drops, fmt.Sprintf("%s: **%s**", d.Name, d.Item))
+		if !d.Notable {
+			continue
 		}
-		best = max(best, d.Rarity)
+		drops = append(drops, fmt.Sprintf("%s: **%s**", d.Name, d.Item))
+		if d.Rarity > best {
+			best = d.Rarity
+			if c, err := strconv.ParseInt(strings.TrimPrefix(d.Color, "#"), 16, 32); err == nil {
+				e.Color = int(c)
+			}
+		}
 	}
 	if k.Kind == "raid" {
 		e.Title = k.Boss + " defeated"
@@ -163,20 +169,29 @@ func embed(k Kill) *discordgo.MessageEmbed {
 		}
 		e.Description = strings.Join(top, "\n")
 		e.Footer = &discordgo.MessageEmbedFooter{Text: "Loot for everyone who hit it. /slop to see yours"}
-	} else {
-		e.Title = fmt.Sprintf("%s beat %s", k.User, k.Boss)
-		e.Footer = &discordgo.MessageEmbedFooter{Text: "/slop to see your own boss"}
-	}
-	if len(drops) > 0 {
-		if len(drops) > 10 {
-			drops = append(drops[:10], fmt.Sprintf("and %d more", len(drops)-10))
+		if len(drops) > 0 {
+			e.Fields = []*discordgo.MessageEmbedField{{Name: "Very rare drops", Value: strings.Join(drops, "\n")}}
 		}
-		e.Fields = []*discordgo.MessageEmbedField{{Name: "Drops", Value: strings.Join(drops, "\n")}}
+		return e
 	}
-	if best >= 2 && best < len(rarityColours) {
-		e.Color = rarityColours[best]
+	var finds []string
+	for _, d := range k.Drops {
+		if d.Notable {
+			finds = append(finds, article(d.Item))
+		}
 	}
+	e.Title = fmt.Sprintf("%s found %s", k.User, strings.Join(finds, " and "))
+	e.Description = "Dropped by " + k.Boss
+	e.Footer = &discordgo.MessageEmbedFooter{Text: "/slop to see your own boss and loot"}
 	return e
+}
+
+// article puts "a" or "an" before a name: "a Mythic weapon", "an Ancient trinket".
+func article(s string) string {
+	if s != "" && strings.ContainsRune("AEIOUaeiou", rune(s[0])) {
+		return "an " + s
+	}
+	return "a " + s
 }
 
 func commas(n int64) string {

@@ -30,9 +30,10 @@ func (f fakeStore) SetValue(key string, v interface{}) error {
 
 const kills = `[
  {"id":3,"kind":"raid","boss":"Raid boss 1","top":[{"name":"Megz","dmg":2100},{"name":"dk","dmg":900}],
-  "drops":[{"name":"Megz","item":"Epic trinket","rarity":3,"slot":"trinket"},{"name":"dk","item":"Common weapon","rarity":0,"slot":"weapon"}]},
+  "drops":[{"name":"Megz","item":"Mythic trinket","rarity":6,"rarity_name":"Mythic","color":"#e65a5a","notable":true},
+           {"name":"dk","item":"Common weapon","rarity":1,"rarity_name":"Common","color":"#d8e4ff"}]},
  {"id":5,"kind":"ladder","boss":"Boss 5","user":"dk","top":[{"name":"dk","dmg":3200}],
-  "drops":[{"name":"dk","item":"Uncommon armour","rarity":1,"slot":"armour"}]}
+  "drops":[{"name":"dk","item":"Ancient armour","rarity":7,"rarity_name":"Ancient","color":"#46c7c7","notable":true}]}
 ]`
 
 func TestTickPostsAfterCursor(t *testing.T) {
@@ -59,9 +60,12 @@ func TestTickPostsAfterCursor(t *testing.T) {
 	assert.Equal(t, "Raid boss 1 defeated", raid.Title)
 	assert.Equal(t, "1. Megz: 2,100\n2. dk: 900", raid.Description)
 	require.Len(t, raid.Fields, 1)
-	assert.Equal(t, "Megz: **Epic trinket**", raid.Fields[0].Value, "common drops aren't listed")
-	assert.Equal(t, 0xc08bff, raid.Color)
-	assert.Equal(t, "dk beat Boss 5", sent[1].Embeds[0].Title)
+	assert.Equal(t, "Megz: **Mythic trinket**", raid.Fields[0].Value, "only very rare drops are listed")
+	assert.Equal(t, 0xe65a5a, raid.Color)
+	find := sent[1].Embeds[0]
+	assert.Equal(t, "dk found an Ancient armour", find.Title)
+	assert.Equal(t, "Dropped by Boss 5", find.Description)
+	assert.Equal(t, 0x46c7c7, find.Color)
 
 	require.NoError(t, p.tick())
 	assert.Len(t, sent, 2, "nothing new")
@@ -120,6 +124,20 @@ func TestTickRetriesAFailedPost(t *testing.T) {
 	fail = false
 	require.NoError(t, p.tick())
 	assert.Equal(t, 2, sent)
+}
+
+func TestRaidWithoutRareDropsIsRed(t *testing.T) {
+	var k Kill
+	require.NoError(t, json.Unmarshal([]byte(`{"kind":"raid","boss":"Raid boss 2","drops":[{"name":"a","item":"Junk weapon","rarity":0,"color":"#8a8f98"}]}`), &k))
+	e := embed(k)
+	assert.Equal(t, 0xe5564d, e.Color)
+	assert.Empty(t, e.Fields)
+}
+
+func TestArticle(t *testing.T) {
+	assert.Equal(t, "a Mythic weapon", article("Mythic weapon"))
+	assert.Equal(t, "an Ultimate pet", article("Ultimate pet"))
+	assert.Equal(t, "an Eternal trinket", article("Eternal trinket"))
 }
 
 func TestCommas(t *testing.T) {
