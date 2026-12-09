@@ -148,6 +148,7 @@ func TestArticle(t *testing.T) {
 	assert.Equal(t, "a Mythic weapon", article("Mythic weapon"))
 	assert.Equal(t, "an Ultimate pet", article("Ultimate pet"))
 	assert.Equal(t, "an Eternal trinket", article("Eternal trinket"))
+	assert.Equal(t, "Bush's WMD", article("Bush's WMD"))
 }
 
 func TestCommas(t *testing.T) {

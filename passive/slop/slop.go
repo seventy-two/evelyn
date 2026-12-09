@@ -195,8 +195,12 @@ func embed(k Kill) *discordgo.MessageEmbed {
 	return e
 }
 
-// article puts "a" or "an" before a name: "a Mythic weapon", "an Ancient trinket".
+// article puts "a" or "an" before a name: "a Mythic weapon", "an Ancient
+// trinket". A pet's name is someone's ("Bush's WMD"), so it gets none.
 func article(s string) string {
+	if strings.Contains(s, "'s ") {
+		return s
+	}
 	if s != "" && strings.ContainsRune("AEIOUaeiou", rune(s[0])) {
 		return "an " + s
 	}
