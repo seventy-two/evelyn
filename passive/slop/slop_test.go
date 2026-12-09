@@ -182,3 +182,40 @@ func TestCommas(t *testing.T) {
 	assert.Equal(t, "1,000", commas(1000))
 	assert.Equal(t, "1,234,567", commas(1234567))
 }
+
+func TestNewsPostsOneLiners(t *testing.T) {
+	news := map[string]string{
+		"0": `[{"id":1,"text":"☠️ Thatcher flattens Megz."},{"id":2,"text":"💢 Mecha-Blair flies into a rage and goes for dk: 160 damage."}]`,
+		"2": `[]`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Slop-DB", "db1")
+		require.Equal(t, "/news", r.URL.Path)
+		w.Write([]byte(news[r.URL.Query().Get("after")]))
+	}))
+	defer srv.Close()
+	store := fakeStore{}
+	var sent []*discordgo.MessageSend
+	p := &poster{config: &Service{URL: srv.URL, Store: store}, client: srv.Client(),
+		send: func(m *discordgo.MessageSend) error { sent = append(sent, m); return nil }}
+
+	require.NoError(t, p.news())
+	require.Len(t, sent, 1, "together in one message")
+	assert.Equal(t, "☠️ Thatcher flattens Megz.\n💢 Mecha-Blair flies into a rage and goes for dk: 160 damage.", sent[0].Content)
+	require.NoError(t, p.news())
+	assert.Len(t, sent, 1, "nothing new")
+	var cur cursor
+	_, err := store.GetValue(newsKey, &cur)
+	require.NoError(t, err)
+	assert.Equal(t, cursor{DB: "db1", After: 2}, cur)
+
+	// A failed send is tried again.
+	store = fakeStore{}
+	p.config.Store = store
+	p.send = func(*discordgo.MessageSend) error { return errors.New("discord down") }
+	assert.Error(t, p.news())
+	cur = cursor{}
+	_, err = store.GetValue(newsKey, &cur)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), cur.After)
+}

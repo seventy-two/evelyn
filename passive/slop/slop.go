@@ -1,7 +1,7 @@
 // Package slop posts Slopmaster's news to Discord: every raid kill, and
 // any very rare drop (Mythic or better, Wikidle's tiers) or variant kill
 // (Mega-, Mecha-, Nuclear-, Void-) from a player's own bosses. slopmaster decides which kills are worth a post; this just follows
-// its list.
+// its list. Raid bosses' rages and knockouts are plain one-liners.
 package slop
 
 import (
@@ -16,7 +16,10 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-const cursorKey = "slop:kills" // the last kill posted (a cursor)
+const (
+	cursorKey = "slop:kills" // the last kill posted (a cursor)
+	newsKey   = "slop:news"  // the last rage or knockout posted
+)
 
 // cursor is the last kill posted from one slopmaster database. A reset
 // database has a new ID, and the cursor starts again from 0.
@@ -99,6 +102,9 @@ func RegisterService(dg *discordgo.Session, config *Service) {
 			if err := p.tick(); err != nil {
 				log.Errorf("slop: %s", err)
 			}
+			if err := p.news(); err != nil {
+				log.Errorf("slop news: %s", err)
+			}
 			time.Sleep(config.Interval)
 		}
 	}()
@@ -138,6 +144,68 @@ func (p *poster) tick() error {
 		}
 	}
 	return nil
+}
+
+// Event is a raid boss's rage or a knockout, already worded.
+type Event struct {
+	ID   int64  `json:"id"`
+	Text string `json:"text"`
+}
+
+// news posts the rages and knockouts after the news cursor as one-liners,
+// several at once in one message.
+func (p *poster) news() error {
+	var cur cursor
+	if _, err := p.config.Store.GetValue(newsKey, &cur); err != nil {
+		return fmt.Errorf("loading news cursor: %w", err)
+	}
+	var es []Event
+	db, err := p.get(fmt.Sprintf("/news?after=%d", cur.After), &es)
+	if err != nil {
+		return err
+	}
+	if db != cur.DB { // a new game: from its start
+		cur = cursor{DB: db}
+		if _, err := p.get("/news?after=0", &es); err != nil {
+			return err
+		}
+	}
+	for len(es) > 0 {
+		var lines []string
+		n, size := 0, 0
+		for ; n < len(es) && size+len(es[n].Text)+1 <= 2000; n++ {
+			lines = append(lines, es[n].Text)
+			size += len(es[n].Text) + 1
+		}
+		if n == 0 { // one too long for a message: shouldn't happen
+			n, lines = 1, []string{es[0].Text[:1990]}
+		}
+		if err := p.send(&discordgo.MessageSend{Content: strings.Join(lines, "\n")}); err != nil {
+			return err // try again next time
+		}
+		cur.After = es[n-1].ID
+		es = es[n:]
+		if err := p.config.Store.SetValue(newsKey, cur); err != nil {
+			return err
+		}
+	}
+	return p.config.Store.SetValue(newsKey, cur)
+}
+
+// get reads JSON from slopmaster's internal API, and the database's ID.
+func (p *poster) get(path string, v any) (string, error) {
+	resp, err := p.client.Get(strings.TrimSuffix(p.config.URL, "/") + path)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%s: %s", path, resp.Status)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	return resp.Header.Get("X-Slop-DB"), nil
 }
 
 // intro posts the launch message: what the game is, /slop, and the raid boss.
