@@ -23,6 +23,10 @@ type messageRecord struct {
 	Timestamp  time.Time `json:"timestamp"`
 	Content    string    `json:"content"`
 	ReplyTo    string    `json:"reply_to,omitempty"`
+	// Uploads (images, video, files) and stickers, counted: slopmaster
+	// gives each the worth of a few words.
+	Attachments int `json:"attachments,omitempty"`
+	Stickers    int `json:"stickers,omitempty"`
 }
 
 func newMessageRecord(m *discordgo.MessageCreate) messageRecord {
@@ -46,6 +50,8 @@ func newMessageRecord(m *discordgo.MessageCreate) messageRecord {
 	if m.MessageReference != nil {
 		r.ReplyTo = m.MessageReference.MessageID
 	}
+	r.Attachments = len(m.Attachments)
+	r.Stickers = len(m.StickerItems)
 	return r
 }
 

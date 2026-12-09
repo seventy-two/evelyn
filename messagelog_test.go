@@ -21,6 +21,12 @@ func TestNewMessageRecord(t *testing.T) {
 	assert.NoError(t, err)
 	assert.JSONEq(t, `{"id":"3","guild_id":"g","channel_id":"c","author_id":"1","author_name":"72","type":19,"timestamp":"2026-10-10T12:00:00Z","content":"hello <@5>","reply_to":"2"}`, string(b))
 
+	m.Attachments = []*discordgo.MessageAttachment{{ID: "a"}, {ID: "b"}}
+	m.StickerItems = []*discordgo.StickerItem{{ID: "s"}}
+	r := newMessageRecord(m)
+	assert.Equal(t, 2, r.Attachments)
+	assert.Equal(t, 1, r.Stickers)
+
 	m.Member = nil
 	assert.Equal(t, "SeventyTwo", newMessageRecord(m).AuthorName, "global name when there's no nickname")
 	m.Author.GlobalName = ""
