@@ -1,0 +1,129 @@
+package slop
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/bwmarrin/discordgo"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type fakeStore map[string][]byte
+
+func (f fakeStore) GetValue(key string, v interface{}) (bool, error) {
+	b, ok := f[key]
+	if !ok {
+		return false, nil
+	}
+	return true, json.Unmarshal(b, v)
+}
+
+func (f fakeStore) SetValue(key string, v interface{}) error {
+	b, err := json.Marshal(v)
+	f[key] = b
+	return err
+}
+
+const kills = `[
+ {"id":3,"kind":"raid","boss":"Raid boss 1","top":[{"name":"Megz","dmg":2100},{"name":"dk","dmg":900}],
+  "drops":[{"name":"Megz","item":"Epic trinket","rarity":3,"slot":"trinket"},{"name":"dk","item":"Common weapon","rarity":0,"slot":"weapon"}]},
+ {"id":5,"kind":"ladder","boss":"Boss 5","user":"dk","top":[{"name":"dk","dmg":3200}],
+  "drops":[{"name":"dk","item":"Uncommon armour","rarity":1,"slot":"armour"}]}
+]`
+
+func TestTickPostsAfterCursor(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Slop-DB", "db1")
+		asked = append(asked, r.URL.String())
+		if r.URL.Query().Get("after") == "0" {
+			w.Write([]byte(kills))
+			return
+		}
+		w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+
+	store := fakeStore{}
+	var sent []*discordgo.MessageSend
+	p := &poster{config: &Service{URL: srv.URL, Store: store}, client: srv.Client(),
+		send: func(m *discordgo.MessageSend) error { sent = append(sent, m); return nil }}
+
+	require.NoError(t, p.tick())
+	require.Len(t, sent, 2)
+	raid := sent[0].Embeds[0]
+	assert.Equal(t, "Raid boss 1 defeated", raid.Title)
+	assert.Equal(t, "1. Megz: 2,100\n2. dk: 900", raid.Description)
+	require.Len(t, raid.Fields, 1)
+	assert.Equal(t, "Megz: **Epic trinket**", raid.Fields[0].Value, "common drops aren't listed")
+	assert.Equal(t, 0xc08bff, raid.Color)
+	assert.Equal(t, "dk beat Boss 5", sent[1].Embeds[0].Title)
+
+	require.NoError(t, p.tick())
+	assert.Len(t, sent, 2, "nothing new")
+	assert.Equal(t, []string{"/kills?after=0", "/kills?after=0", "/kills?after=5"}, asked, "the first call finds a new database")
+}
+
+func TestTickStartsAgainOnANewDatabase(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Slop-DB", "db2")
+		if r.URL.Query().Get("after") == "0" {
+			w.Write([]byte(kills))
+			return
+		}
+		w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+	store := fakeStore{}
+	require.NoError(t, store.SetValue(cursorKey, cursor{DB: "db1", After: 40}))
+	var sent int
+	p := &poster{config: &Service{URL: srv.URL, Store: store}, client: srv.Client(),
+		send: func(m *discordgo.MessageSend) error { sent++; return nil }}
+	require.NoError(t, p.tick())
+	assert.Equal(t, 2, sent)
+	var cur cursor
+	_, err := store.GetValue(cursorKey, &cur)
+	require.NoError(t, err)
+	assert.Equal(t, cursor{DB: "db2", After: 5}, cur)
+}
+
+func TestTickRetriesAFailedPost(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Slop-DB", "db1")
+		if r.URL.Query().Get("after") == "0" {
+			w.Write([]byte(kills))
+			return
+		}
+		w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+	store := fakeStore{}
+	fail := true
+	var sent int
+	p := &poster{config: &Service{URL: srv.URL, Store: store}, client: srv.Client(),
+		send: func(m *discordgo.MessageSend) error {
+			if fail {
+				return errors.New("discord down")
+			}
+			sent++
+			return nil
+		}}
+	assert.Error(t, p.tick())
+	var cur cursor
+	_, err := store.GetValue(cursorKey, &cur)
+	require.NoError(t, err)
+	assert.Zero(t, cur.After, "nothing posted yet")
+	fail = false
+	require.NoError(t, p.tick())
+	assert.Equal(t, 2, sent)
+}
+
+func TestCommas(t *testing.T) {
+	assert.Equal(t, "999", commas(999))
+	assert.Equal(t, "1,000", commas(1000))
+	assert.Equal(t, "1,234,567", commas(1234567))
+}

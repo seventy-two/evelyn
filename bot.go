@@ -11,12 +11,14 @@ import (
 	"github.com/seventy-two/evelyn/commands/beer"
 	"github.com/seventy-two/evelyn/commands/bing"
 	"github.com/seventy-two/evelyn/commands/help"
+	"github.com/seventy-two/evelyn/commands/slop"
 	"github.com/seventy-two/evelyn/commands/stocks"
 	"github.com/seventy-two/evelyn/passive/generation"
 	"github.com/seventy-two/evelyn/passive/hearth"
 	"github.com/seventy-two/evelyn/passive/images"
 	"github.com/seventy-two/evelyn/passive/kino"
 	"github.com/seventy-two/evelyn/passive/shitpost"
+	slopposts "github.com/seventy-two/evelyn/passive/slop"
 	"github.com/seventy-two/evelyn/slash"
 
 	log "github.com/sirupsen/logrus"
@@ -127,6 +129,14 @@ func registerServices(dg *discordgo.Session, services *serviceConfig, dbPath str
 	if services.hearthAPI != nil {
 		services.hearthAPI.Store = db
 		hearth.RegisterService(dg, services.hearthAPI)
+	}
+
+	if services.slopAPI != nil && services.slopAPI.Key != "" {
+		router.Add(slop.SlashCommands(services.slopAPI)...)
+	}
+	if services.slopPosts != nil {
+		services.slopPosts.Store = db
+		slopposts.RegisterService(dg, services.slopPosts)
 	}
 
 	shitpost.RegisterService(dg, &shitpost.Service{Db: db})

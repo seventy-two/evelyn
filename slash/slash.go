@@ -51,6 +51,10 @@ type Command struct {
 	Handler func(*discordgo.Session, *discordgo.MessageCreate)
 	// Allowed optionally restricts which channels the command may be used in.
 	Allowed func(channelID string) bool
+	// Private, if set, answers the command itself instead of Handler: its
+	// reply goes only to the person who used it (an ephemeral message), and
+	// nothing is logged. It gets their user ID and display name.
+	Private func(userID, name string) string
 }
 
 // StringOpt is a shorthand for a string option.
@@ -143,6 +147,12 @@ func (r *Router) handle(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		return
 	}
 
+	if c.Private != nil {
+		id, name := caller(i)
+		r.respond(s, i, c.Private(id, name), true)
+		return
+	}
+
 	opts := Options{}
 	for _, o := range data.Options {
 		opts[o.Name] = o
@@ -187,6 +197,27 @@ func (r *Router) handle(s *discordgo.Session, i *discordgo.InteractionCreate) {
 			log.Errorf("finishing /%s: %s", c.Name, err)
 		}
 	}
+}
+
+// caller is who used an interaction: their user ID and the name they show
+// with (server nickname, then display name, then username).
+func caller(i *discordgo.InteractionCreate) (string, string) {
+	u := i.User
+	nick := ""
+	if i.Member != nil {
+		u = i.Member.User
+		nick = i.Member.Nick
+	}
+	if u == nil {
+		return "", ""
+	}
+	switch {
+	case nick != "":
+		return u.ID, nick
+	case u.GlobalName != "":
+		return u.ID, u.GlobalName
+	}
+	return u.ID, u.Username
 }
 
 func (r *Router) respond(s *discordgo.Session, i *discordgo.InteractionCreate, content string, ephemeral bool) {

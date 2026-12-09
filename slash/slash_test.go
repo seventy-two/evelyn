@@ -56,6 +56,58 @@ func TestHandleRepliesWithCommandOutput(t *testing.T) {
 	}, rec.requests)
 }
 
+func TestPrivateCommandRepliesOnlyToCaller(t *testing.T) {
+	rec := &bodyRecorder{}
+	s, _ := discordgo.New("Bot x")
+	s.Client.Transport = rec
+
+	var gotID, gotName string
+	r := NewRouter(nil)
+	r.Add(&Command{Name: "slop", Private: func(id, name string) string {
+		gotID, gotName = id, name
+		return "your link"
+	}})
+	in := interaction("slop")
+	in.Member.Nick = "Megz"
+	r.handle(s, in)
+
+	assert.Equal(t, "u", gotID)
+	assert.Equal(t, "Megz", gotName)
+	if assert.Len(t, rec.bodies, 1) {
+		assert.Contains(t, rec.bodies[0], `"content":"your link"`)
+		assert.Contains(t, rec.bodies[0], `"flags":64`)
+	}
+}
+
+func TestCallerName(t *testing.T) {
+	in := interaction("x")
+	in.Member.User.Username = "user"
+	_, name := caller(in)
+	assert.Equal(t, "user", name)
+	in.Member.User.GlobalName = "Global"
+	_, name = caller(in)
+	assert.Equal(t, "Global", name)
+	in.Member.Nick = "Nick"
+	_, name = caller(in)
+	assert.Equal(t, "Nick", name)
+}
+
+// bodyRecorder is a fake Discord API that keeps each request's body.
+type bodyRecorder struct {
+	bodies []string
+}
+
+func (r *bodyRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	b, _ := io.ReadAll(req.Body)
+	r.bodies = append(r.bodies, string(b))
+	return &http.Response{
+		StatusCode: http.StatusNoContent,
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader("")),
+		Request:    req,
+	}, nil
+}
+
 func TestMessagesAfterFinishGoToChannel(t *testing.T) {
 	rec := &recorder{}
 	s, _ := discordgo.New("Bot x")

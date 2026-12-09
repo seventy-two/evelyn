@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"github.com/seventy-two/evelyn/commands/dictionary"
+	"github.com/seventy-two/evelyn/commands/slop"
 	"github.com/seventy-two/evelyn/commands/stocks"
 	"github.com/seventy-two/evelyn/commands/weather"
 	"github.com/seventy-two/evelyn/passive/generation"
 	"github.com/seventy-two/evelyn/passive/hearth"
 	"github.com/seventy-two/evelyn/passive/kino"
+	slopposts "github.com/seventy-two/evelyn/passive/slop"
 	"github.com/seventy-two/evelyn/service"
 
 	cli "github.com/jawher/mow.cli"
@@ -37,6 +39,8 @@ type serviceConfig struct {
 	generationAPI *generation.Service
 	kinoAPI       *kino.Service
 	hearthAPI     *hearth.Service
+	slopAPI       *slop.Service
+	slopPosts     *slopposts.Service
 }
 
 var appMeta = struct {
@@ -287,6 +291,32 @@ func main() {
 			EnvVar: "HEARTH_CHANNEL_ID",
 		}),
 		Hour: 10,
+	}
+
+	Services.slopAPI = &slop.Service{
+		URL: *app.String(cli.StringOpt{
+			Name:   "SlopmasterURL",
+			Value:  slopposts.PublicURL,
+			EnvVar: "SLOPMASTER_PUBLIC_URL",
+		}),
+		Key: *app.String(cli.StringOpt{
+			Name:   "SlopmasterLinkKey",
+			Value:  "",
+			EnvVar: "SLOPMASTER_LINK_KEY",
+		}),
+	}
+	Services.slopPosts = &slopposts.Service{
+		URL: *app.String(cli.StringOpt{
+			Name:   "SlopmasterInternalURL",
+			Value:  "",
+			EnvVar: "SLOPMASTER_INTERNAL_URL",
+		}),
+		ChannelID: *app.String(cli.StringOpt{
+			Name:   "SlopChannelID",
+			Value:  "848603390408654878", // #bot-garbage
+			EnvVar: "SLOP_CHANNEL_ID",
+		}),
+		Interval: 15 * time.Second,
 	}
 
 	dbPath := *app.String(cli.StringOpt{
