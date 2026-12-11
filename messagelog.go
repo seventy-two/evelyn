@@ -27,6 +27,9 @@ type messageRecord struct {
 	// gives each the worth of a few words.
 	Attachments int `json:"attachments,omitempty"`
 	Stickers    int `json:"stickers,omitempty"`
+	// VoiceSeconds is set on voice ticks (Type voiceTickType): how long the
+	// author has just spent talking in ChannelID. See voicelog.go.
+	VoiceSeconds int `json:"voice_seconds,omitempty"`
 }
 
 func newMessageRecord(m *discordgo.MessageCreate) messageRecord {
@@ -55,24 +58,35 @@ func newMessageRecord(m *discordgo.MessageCreate) messageRecord {
 	return r
 }
 
-// createMessageLog returns a handler that appends each message received from
-// Discord to path as a line of JSON.
-func createMessageLog(path string) func(s *discordgo.Session, m *discordgo.MessageCreate) {
+// messageLog appends records to evelyn's JSON message log, one per line.
+// Chat messages and voice ticks (see voicelog.go) share it.
+type messageLog struct {
+	mu  sync.Mutex
+	enc *json.Encoder
+}
+
+func openMessageLog(path string) *messageLog {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 	if err != nil {
 		log.Fatalf("opening message log: %v", err)
 	}
-	var mu sync.Mutex
-	enc := json.NewEncoder(f)
+	return &messageLog{enc: json.NewEncoder(f)}
+}
+
+func (l *messageLog) write(r messageRecord) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.enc.Encode(r); err != nil {
+		log.Errorf("writing message log: %v", err)
+	}
+}
+
+// messageHandler appends each message received from Discord to the log.
+func (l *messageLog) messageHandler() func(s *discordgo.Session, m *discordgo.MessageCreate) {
 	return func(s *discordgo.Session, m *discordgo.MessageCreate) {
 		if m.Author == nil {
 			return
 		}
-		r := newMessageRecord(m)
-		mu.Lock()
-		defer mu.Unlock()
-		if err := enc.Encode(r); err != nil {
-			log.Errorf("writing message log: %v", err)
-		}
+		l.write(newMessageRecord(m))
 	}
 }

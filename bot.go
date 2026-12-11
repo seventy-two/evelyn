@@ -45,7 +45,9 @@ func start(app *cli.Cli, services *serviceConfig, dbPath string, logFile string,
 	logger := createLogger(logFile)
 	go registerServices(dg, services, dbPath, logger)
 	dg.AddHandler(startedUp)
-	dg.AddHandler(createMessageLog(messageLogFile))
+	msgLog := openMessageLog(messageLogFile)
+	dg.AddHandler(msgLog.messageHandler())
+	go runVoiceLog(dg, msgLog, voiceTickEvery)
 	err := dg.Open()
 	if err != nil {
 		log.Fatalf("Error opening Discord session: %s", err)
