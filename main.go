@@ -316,7 +316,7 @@ func main() {
 			Value:  "848603390408654878", // #bot-garbage
 			EnvVar: "SLOP_CHANNEL_ID",
 		}),
-		Interval: 15 * time.Second,
+		Interval: 2 * time.Second, // localhost, cheap: kills and rages show up promptly
 	}
 
 	dbPath := *app.String(cli.StringOpt{
