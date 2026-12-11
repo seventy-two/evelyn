@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	log "github.com/sirupsen/logrus"
 )
 
 // Voice ticks (11 Dec 2026, for slopmaster): every voiceTickEvery, each
@@ -25,13 +26,34 @@ const (
 // runVoiceLog writes voice ticks to the log until the process ends.
 func runVoiceLog(dg *discordgo.Session, l *messageLog, every time.Duration) {
 	last := time.Now()
+	seen, ticking := -1, -1
 	for now := range time.Tick(every) {
 		secs := min(int(now.Sub(last).Seconds()+0.5), voiceTickMax)
 		last = now
-		for _, r := range voiceTicks(dg.State, now, secs) {
+		ticks := voiceTicks(dg.State, now, secs)
+		for _, r := range ticks {
 			l.write(r)
 		}
+		// Say when voice changes, so it's easy to see ticks are flowing.
+		if n := inVoice(dg.State); n != seen || len(ticks) != ticking {
+			log.Infof("voice: %d in voice channels, %d earning", n, len(ticks))
+			seen, ticking = n, len(ticks)
+		}
 	}
+}
+
+// inVoice counts everyone in a voice channel, in every guild.
+func inVoice(st *discordgo.State) int {
+	if st == nil {
+		return 0
+	}
+	st.RLock()
+	defer st.RUnlock()
+	n := 0
+	for _, g := range st.Guilds {
+		n += len(g.VoiceStates)
+	}
+	return n
 }
 
 // voiceTicks is one tick's lines: one per person talking with company.
