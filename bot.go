@@ -14,7 +14,6 @@ import (
 	"github.com/seventy-two/evelyn/commands/slop"
 	"github.com/seventy-two/evelyn/commands/stocks"
 	"github.com/seventy-two/evelyn/passive/generation"
-	"github.com/seventy-two/evelyn/passive/hearth"
 	"github.com/seventy-two/evelyn/passive/images"
 	"github.com/seventy-two/evelyn/passive/kino"
 	"github.com/seventy-two/evelyn/passive/shitpost"
@@ -128,10 +127,10 @@ func registerServices(dg *discordgo.Session, services *serviceConfig, dbPath str
 		services.kinoAPI.Store = db
 		kino.RegisterService(dg, services.kinoAPI)
 	}
-	if services.hearthAPI != nil {
-		services.hearthAPI.Store = db
-		hearth.RegisterService(dg, services.hearthAPI)
-	}
+	// Hearth's daily picture and !hearth are off since the room is fully
+	// lit (12 Dec 2026, the user's ask). The package (passive/hearth) stays:
+	// to turn it back on, call hearth.RegisterService(dg, services.hearthAPI)
+	// here with services.hearthAPI.Store = db.
 
 	if services.slopAPI != nil && services.slopAPI.Key != "" {
 		router.Add(slop.SlashCommands(services.slopAPI)...)
