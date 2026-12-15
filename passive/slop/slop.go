@@ -136,7 +136,11 @@ func (p *poster) tick() error {
 		}
 	}
 	for _, k := range kills {
-		if err := p.send(&discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{embed(k)}}); err != nil {
+		m := &discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{embed(k)}}
+		if k.Kind == "raid" {
+			m = &discordgo.MessageSend{Content: raidText(k)} // two plain lines, no card (15 Dec 2026, the user)
+		}
+		if err := p.send(m); err != nil {
 			return err // try again next time
 		}
 		cur.After = k.ID
@@ -340,6 +344,28 @@ func embed(k Kill) *discordgo.MessageEmbed {
 	}
 	e.Footer = &discordgo.MessageEmbedFooter{Text: "/slop to see your own boss and loot"}
 	return e
+}
+
+// raidText is a raid kill as two plain lines: who died and the very rare
+// drops, then who's up next.
+//
+//	Mao defeated, Evelyn received Mythic Flak Cannon
+//	Next up, Chinggis Khan 71,000,000/71,000,000
+func raidText(k Kill) string {
+	text := k.Boss + " defeated"
+	var drops []string
+	for _, d := range k.Drops {
+		if d.Notable {
+			drops = append(drops, d.Name+" received "+d.Item)
+		}
+	}
+	if len(drops) > 0 {
+		text += ", " + strings.Join(drops, ", ")
+	}
+	if k.Next != nil {
+		text += fmt.Sprintf("\nNext up, %s %s/%s", k.Next.Name, commas(k.Next.HP), commas(k.Next.HP))
+	}
+	return text
 }
 
 // article puts "a" or "an" before a name: "a Mythic weapon", "an Ancient

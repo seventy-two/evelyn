@@ -72,15 +72,9 @@ func TestTickPostsAfterCursor(t *testing.T) {
 	assert.Contains(t, intro.Fields[0].Value, "3,000 HP · Weak to long messages")
 	assert.Equal(t, PublicURL+"/bosses/thatcher.png", intro.Thumbnail.URL)
 	sent = sent[1:]
-	raid := sent[0].Embeds[0]
-	assert.Equal(t, "Raid boss 1 defeated", raid.Title)
-	assert.Equal(t, "1. Megz: 2,100\n2. dk: 900", raid.Description)
-	assert.Equal(t, "Megz: **Mythic trinket**", raid.Fields[0].Value, "only very rare drops are listed")
-	require.Len(t, raid.Fields, 2)
-	assert.Equal(t, "Next up", raid.Fields[1].Name)
-	assert.Contains(t, raid.Fields[1].Value, "**Tony Blair**")
-	assert.Equal(t, PublicURL+"/bosses/blair.png", raid.Thumbnail.URL)
-	assert.Equal(t, 0xe65a5a, raid.Color)
+	assert.Empty(t, sent[0].Embeds, "a raid kill is plain text, no card")
+	assert.Equal(t, "Raid boss 1 defeated, Megz received Mythic trinket\nNext up, Tony Blair 4,200/4,200", sent[0].Content,
+		"only very rare drops are listed")
 	find := sent[1].Embeds[0]
 	assert.Equal(t, "dk found an Ancient armour", find.Title)
 	assert.Equal(t, "Dropped by Boss 5", find.Description)
@@ -153,12 +147,10 @@ func TestTickRetriesAFailedPost(t *testing.T) {
 	assert.Equal(t, 3, sent, "the intro and both kills, once Discord is back")
 }
 
-func TestRaidWithoutRareDropsIsRed(t *testing.T) {
+func TestRaidWithoutRareDrops(t *testing.T) {
 	var k Kill
 	require.NoError(t, json.Unmarshal([]byte(`{"kind":"raid","boss":"Raid boss 2","drops":[{"name":"a","item":"Junk weapon","rarity":0,"color":"#8a8f98"}]}`), &k))
-	e := embed(k)
-	assert.Equal(t, 0xe5564d, e.Color)
-	assert.Empty(t, e.Fields)
+	assert.Equal(t, "Raid boss 2 defeated", raidText(k))
 }
 
 func TestVariantKills(t *testing.T) {
