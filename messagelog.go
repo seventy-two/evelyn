@@ -8,6 +8,8 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 	log "github.com/sirupsen/logrus"
+
+	"github.com/seventy-two/evelyn/passive/slop"
 )
 
 // messageRecord is one line of the JSON message log, which discstats reads
@@ -30,6 +32,9 @@ type messageRecord struct {
 	// VoiceSeconds is set on voice ticks (Type voiceTickType): how long the
 	// author has just spent talking in ChannelID. See voicelog.go.
 	VoiceSeconds int `json:"voice_seconds,omitempty"`
+	// Slop marks Evelyn's own Slopmaster posts (news, Exchange listings):
+	// she plays the game, but those must not count as her chat.
+	Slop bool `json:"slop,omitempty"`
 }
 
 func newMessageRecord(m *discordgo.MessageCreate) messageRecord {
@@ -87,6 +92,10 @@ func (l *messageLog) messageHandler() func(s *discordgo.Session, m *discordgo.Me
 		if m.Author == nil {
 			return
 		}
-		l.write(newMessageRecord(m))
+		r := newMessageRecord(m)
+		if s.State != nil && s.State.User != nil && m.Author.ID == s.State.User.ID {
+			r.Slop = slop.WasSent(m.Content, time.Now())
+		}
+		l.write(r)
 	}
 }

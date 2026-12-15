@@ -93,6 +93,7 @@ func RegisterService(dg *discordgo.Session, config *Service) {
 		client: &http.Client{Timeout: 10 * time.Second},
 		send: func(m *discordgo.MessageSend) error {
 			m.AllowedMentions = &discordgo.MessageAllowedMentions{}
+			noteSent(m.Content, time.Now())
 			_, err := dg.ChannelMessageSendComplex(config.ChannelID, m)
 			return err
 		},

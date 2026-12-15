@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/stretchr/testify/assert"
@@ -218,4 +219,15 @@ func TestNewsPostsOneLiners(t *testing.T) {
 	_, err = store.GetValue(newsKey, &cur)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), cur.After)
+}
+
+func TestWasSent(t *testing.T) {
+	now := time.Now()
+	noteSent("🏷️ a listing", now)
+	assert.False(t, WasSent("something else", now))
+	assert.True(t, WasSent("🏷️ a listing", now.Add(time.Second)))
+	assert.False(t, WasSent("🏷️ a listing", now.Add(time.Second)), "once only")
+	noteSent("old", now)
+	assert.False(t, WasSent("old", now.Add(sentTTL+time.Second)), "forgotten")
+	assert.False(t, WasSent("", now))
 }
