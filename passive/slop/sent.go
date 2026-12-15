@@ -1,9 +1,52 @@
 package slop
 
 import (
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/bwmarrin/discordgo"
 )
+
+// SentKey is what identifies a post: its text and its embeds' titles (an
+// embed-only post has no text).
+func SentKey(content string, embeds []*discordgo.MessageEmbed) string {
+	var titles []string
+	for _, e := range embeds {
+		if e != nil {
+			titles = append(titles, e.Title)
+		}
+	}
+	if content == "" && strings.Join(titles, "") == "" {
+		return ""
+	}
+	return content + "\x00" + strings.Join(titles, "\x00")
+}
+
+// EmbedText is the readable text of a message's embeds: titles,
+// descriptions and fields, one per line.
+func EmbedText(embeds []*discordgo.MessageEmbed) string {
+	var parts []string
+	add := func(s string) {
+		if s = strings.TrimSpace(s); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	for _, e := range embeds {
+		if e == nil {
+			continue
+		}
+		add(e.Title)
+		add(e.Description)
+		for _, f := range e.Fields {
+			if f != nil {
+				add(f.Name)
+				add(f.Value)
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
+}
 
 // sent remembers the text of each post the poster is about to send, so the
 // message log can mark Evelyn's own Slopmaster posts: Evelyn plays

@@ -213,6 +213,15 @@ func TestNewsPostsOneLiners(t *testing.T) {
 	assert.Equal(t, int64(0), cur.After)
 }
 
+func TestEmbedTextAndKey(t *testing.T) {
+	es := []*discordgo.MessageEmbed{{Title: "Weather", Description: "Rain", Fields: []*discordgo.MessageEmbedField{{Name: "High", Value: "9°"}}}}
+	assert.Equal(t, "Weather\nRain\nHigh\n9°", EmbedText(es))
+	assert.Empty(t, SentKey("", nil))
+	now := time.Now()
+	noteSent(SentKey("", es), now)
+	assert.True(t, WasSent(SentKey("", es), now), "an embed-only post is recognised")
+}
+
 func TestWasSent(t *testing.T) {
 	now := time.Now()
 	noteSent("🏷️ a listing", now)

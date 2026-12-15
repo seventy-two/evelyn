@@ -35,6 +35,10 @@ type messageRecord struct {
 	// Slop marks Evelyn's own Slopmaster posts (news, Exchange listings):
 	// she plays the game, but those must not count as her chat.
 	Slop bool `json:"slop,omitempty"`
+	// EmbedText is the text of the message's embeds (titles, descriptions,
+	// fields), so a bot's card replies (slash commands mostly) can count in
+	// slopmaster like chat.
+	EmbedText string `json:"embed_text,omitempty"`
 }
 
 func newMessageRecord(m *discordgo.MessageCreate) messageRecord {
@@ -60,6 +64,7 @@ func newMessageRecord(m *discordgo.MessageCreate) messageRecord {
 	}
 	r.Attachments = len(m.Attachments)
 	r.Stickers = len(m.StickerItems)
+	r.EmbedText = slop.EmbedText(m.Embeds)
 	return r
 }
 
@@ -94,7 +99,7 @@ func (l *messageLog) messageHandler() func(s *discordgo.Session, m *discordgo.Me
 		}
 		r := newMessageRecord(m)
 		if s.State != nil && s.State.User != nil && m.Author.ID == s.State.User.ID {
-			r.Slop = slop.WasSent(m.Content, time.Now())
+			r.Slop = slop.WasSent(slop.SentKey(m.Content, m.Embeds), time.Now())
 		}
 		l.write(r)
 	}
