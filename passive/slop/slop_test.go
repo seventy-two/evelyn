@@ -232,3 +232,9 @@ func TestWasSent(t *testing.T) {
 	assert.False(t, WasSent("old", now.Add(sentTTL+time.Second)), "forgotten")
 	assert.False(t, WasSent("", now))
 }
+
+func TestRaidTextNamesTheFinisher(t *testing.T) {
+	var k Kill
+	require.NoError(t, json.Unmarshal([]byte(`{"kind":"raid","boss":"Raid boss 2","finisher":"dk","next":{"name":"Raid boss 3","hp":4200}}`), &k))
+	assert.Equal(t, "Raid boss 2 defeated\nFinished by dk\nNext up, Raid boss 3 4,200/4,200", raidText(k))
+}

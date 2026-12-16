@@ -75,6 +75,9 @@ type Kill struct {
 		Notable    bool   `json:"notable"`
 	} `json:"drops"`
 	Next *Boss `json:"next"` // raid kills: who's up now
+	// Finisher landed a raid kill's killing blow; "" when it was a bot or
+	// a player on autopilot (they aren't named in Discord).
+	Finisher string `json:"finisher"`
 }
 
 type poster struct {
@@ -350,6 +353,7 @@ func embed(k Kill) *discordgo.MessageEmbed {
 // drops, then who's up next.
 //
 //	Mao defeated, Evelyn received Mythic Flak Cannon
+//	Finished by dk
 //	Next up, Chinggis Khan 71,000,000/71,000,000
 func raidText(k Kill) string {
 	text := k.Boss + " defeated"
@@ -361,6 +365,9 @@ func raidText(k Kill) string {
 	}
 	if len(drops) > 0 {
 		text += ", " + strings.Join(drops, ", ")
+	}
+	if k.Finisher != "" {
+		text += "\nFinished by " + k.Finisher
 	}
 	if k.Next != nil {
 		text += fmt.Sprintf("\nNext up, %s %s/%s", k.Next.Name, commas(k.Next.HP), commas(k.Next.HP))
