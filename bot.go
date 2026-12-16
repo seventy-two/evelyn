@@ -14,7 +14,6 @@ import (
 	"github.com/seventy-two/evelyn/commands/slop"
 	"github.com/seventy-two/evelyn/commands/stocks"
 	"github.com/seventy-two/evelyn/passive/generation"
-	"github.com/seventy-two/evelyn/passive/images"
 	"github.com/seventy-two/evelyn/passive/kino"
 	"github.com/seventy-two/evelyn/passive/shitpost"
 	slopposts "github.com/seventy-two/evelyn/passive/slop"
@@ -141,7 +140,6 @@ func registerServices(dg *discordgo.Session, services *serviceConfig, dbPath str
 	}
 
 	shitpost.RegisterService(dg, &shitpost.Service{Db: db})
-	images.RegisterService(dg, &images.Service{})
 	help.RegisterService(dg)
 	router.Add(help.SlashCommands()...)
 
