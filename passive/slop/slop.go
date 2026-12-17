@@ -19,6 +19,7 @@ import (
 const (
 	cursorKey = "slop:kills" // the last kill posted (a cursor)
 	newsKey   = "slop:news"  // the last rage or knockout posted
+	raidKey   = "slop:raid"  // the Discord message of the last raid kill
 )
 
 // cursor is the last kill posted from one slopmaster database. A reset
@@ -84,6 +85,11 @@ type poster struct {
 	config *Service
 	client *http.Client
 	send   func(*discordgo.MessageSend) error
+	// post sends a raid kill and returns its message ID, and del deletes
+	// one: each raid kill replaces the one before (17 Dec 2026, the user).
+	// Without them a raid kill goes through send and nothing is deleted.
+	post func(*discordgo.MessageSend) (string, error)
+	del  func(id string) error
 }
 
 // RegisterService starts following slopmaster's kills.
@@ -101,6 +107,16 @@ func RegisterService(dg *discordgo.Session, config *Service) {
 			return err
 		},
 	}
+	p.post = func(m *discordgo.MessageSend) (string, error) {
+		m.AllowedMentions = &discordgo.MessageAllowedMentions{}
+		noteSent(SentKey(m.Content, m.Embeds), time.Now())
+		msg, err := dg.ChannelMessageSendComplex(config.ChannelID, m)
+		if err != nil {
+			return "", err
+		}
+		return msg.ID, nil
+	}
+	p.del = func(id string) error { return dg.ChannelMessageDelete(config.ChannelID, id) }
 	go func() {
 		for {
 			if err := p.tick(); err != nil {
@@ -139,16 +155,43 @@ func (p *poster) tick() error {
 		}
 	}
 	for _, k := range kills {
-		m := &discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{embed(k)}}
 		if k.Kind == "raid" {
-			m = &discordgo.MessageSend{Content: raidText(k)} // two plain lines, no card (15 Dec 2026, the user)
-		}
-		if err := p.send(m); err != nil {
+			// Two plain lines, no card (15 Dec 2026, the user).
+			if err := p.postRaid(&discordgo.MessageSend{Content: raidText(k)}); err != nil {
+				return err // try again next time
+			}
+		} else if err := p.send(&discordgo.MessageSend{Embeds: []*discordgo.MessageEmbed{embed(k)}}); err != nil {
 			return err // try again next time
 		}
 		cur.After = k.ID
 		if err := p.config.Store.SetValue(cursorKey, cur); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// postRaid posts a raid kill, then deletes the previous raid kill's
+// message, so only the latest stays in the channel. A failed delete (say,
+// a moderator already removed it) is logged and forgotten.
+func (p *poster) postRaid(m *discordgo.MessageSend) error {
+	if p.post == nil || p.del == nil {
+		return p.send(m)
+	}
+	var prev string
+	if _, err := p.config.Store.GetValue(raidKey, &prev); err != nil {
+		return fmt.Errorf("loading last raid message: %w", err)
+	}
+	id, err := p.post(m)
+	if err != nil {
+		return err
+	}
+	if err := p.config.Store.SetValue(raidKey, id); err != nil {
+		return err
+	}
+	if prev != "" && prev != id {
+		if err := p.del(prev); err != nil {
+			log.Errorf("slop: deleting raid message %s: %s", prev, err)
 		}
 	}
 	return nil

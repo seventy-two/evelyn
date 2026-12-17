@@ -3,6 +3,7 @@ package slop
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -237,4 +238,40 @@ func TestRaidTextNamesTheFinisher(t *testing.T) {
 	var k Kill
 	require.NoError(t, json.Unmarshal([]byte(`{"kind":"raid","boss":"Raid boss 2","finisher":"dk","next":{"name":"Raid boss 3","hp":4200}}`), &k))
 	assert.Equal(t, "Raid boss 2 defeated\nFinished by dk\nNext up, Raid boss 3 4,200/4,200", raidText(k))
+}
+
+// TestRaidKillReplacesTheLast: each raid kill's message deletes the one
+// before, ladder kills are left alone, and a failed delete doesn't stop
+// the post.
+func TestRaidKillReplacesTheLast(t *testing.T) {
+	store := fakeStore{}
+	n := 0
+	var posted, deleted []string
+	p := &poster{config: &Service{Store: store},
+		send: func(m *discordgo.MessageSend) error { t.Fatal("raid kills go through post"); return nil },
+		post: func(m *discordgo.MessageSend) (string, error) {
+			n++
+			id := fmt.Sprintf("m%d", n)
+			posted = append(posted, id)
+			return id, nil
+		},
+		del: func(id string) error {
+			deleted = append(deleted, id)
+			return errors.New("already gone")
+		}}
+
+	require.NoError(t, p.postRaid(&discordgo.MessageSend{Content: "a"}))
+	assert.Empty(t, deleted, "nothing to delete the first time")
+	require.NoError(t, p.postRaid(&discordgo.MessageSend{Content: "b"}))
+	require.NoError(t, p.postRaid(&discordgo.MessageSend{Content: "c"}))
+	assert.Equal(t, []string{"m1", "m2", "m3"}, posted)
+	assert.Equal(t, []string{"m1", "m2"}, deleted)
+
+	// A failed post keeps the last message and deletes nothing.
+	p.post = func(*discordgo.MessageSend) (string, error) { return "", errors.New("discord down") }
+	require.Error(t, p.postRaid(&discordgo.MessageSend{Content: "d"}))
+	assert.Equal(t, []string{"m1", "m2"}, deleted)
+	var last string
+	_, _ = store.GetValue(raidKey, &last)
+	assert.Equal(t, "m3", last)
 }
