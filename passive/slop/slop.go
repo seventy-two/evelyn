@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -92,6 +93,20 @@ type poster struct {
 	del  func(id string) error
 }
 
+// noMentions lets a post ping nobody: an empty parse list, not a missing one.
+func noMentions() *discordgo.MessageAllowedMentions {
+	return &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}
+}
+
+// everyoneRE finds @everyone and @here, which a boss's line can say
+// (Nyx Unread's is "@everyone").
+var everyoneRE = regexp.MustCompile(`@(everyone|here)`)
+
+// defuse puts a zero-width space after the @ of @everyone and @here, so they
+// show as plain text and never look like a ping (20 Dec 2026, the user:
+// Evelyn should never @everyone).
+func defuse(s string) string { return everyoneRE.ReplaceAllString(s, "@\u200b$1") }
+
 // RegisterService starts following slopmaster's kills.
 func RegisterService(dg *discordgo.Session, config *Service) {
 	if config.URL == "" || config.ChannelID == "" {
@@ -101,14 +116,16 @@ func RegisterService(dg *discordgo.Session, config *Service) {
 		config: config,
 		client: &http.Client{Timeout: 10 * time.Second},
 		send: func(m *discordgo.MessageSend) error {
-			m.AllowedMentions = &discordgo.MessageAllowedMentions{}
+			m.AllowedMentions = noMentions()
+			m.Content = defuse(m.Content)
 			noteSent(SentKey(m.Content, m.Embeds), time.Now())
 			_, err := dg.ChannelMessageSendComplex(config.ChannelID, m)
 			return err
 		},
 	}
 	p.post = func(m *discordgo.MessageSend) (string, error) {
-		m.AllowedMentions = &discordgo.MessageAllowedMentions{}
+		m.AllowedMentions = noMentions()
+		m.Content = defuse(m.Content)
 		noteSent(SentKey(m.Content, m.Embeds), time.Now())
 		msg, err := dg.ChannelMessageSendComplex(config.ChannelID, m)
 		if err != nil {

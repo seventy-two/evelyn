@@ -275,3 +275,8 @@ func TestRaidKillReplacesTheLast(t *testing.T) {
 	_, _ = store.GetValue(raidKey, &last)
 	assert.Equal(t, "m3", last)
 }
+
+func TestDefuse(t *testing.T) {
+	assert.Equal(t, "goes for Hyp. \"@​everyone\" and @​here", defuse(`goes for Hyp. "@everyone" and @here`))
+	assert.Equal(t, []discordgo.AllowedMentionType{}, noMentions().Parse)
+}
