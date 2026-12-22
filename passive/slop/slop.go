@@ -80,6 +80,20 @@ type Kill struct {
 	// Finisher landed a raid kill's killing blow; "" when it was a bot or
 	// a player on autopilot (they aren't named in Discord).
 	Finisher string `json:"finisher"`
+	// Outcome is how a raid boss went: "killed" ("" from before there were
+	// others), or "wounded" or "escaped" when it tired out and got away.
+	Outcome string `json:"outcome"`
+}
+
+// fate says how a raid boss went, after its name.
+func (k Kill) fate() string {
+	switch k.Outcome {
+	case "wounded":
+		return " got away wounded"
+	case "escaped":
+		return " got away"
+	}
+	return " defeated"
 }
 
 type poster struct {
@@ -371,7 +385,7 @@ func embed(k Kill) *discordgo.MessageEmbed {
 		}
 	}
 	if k.Kind == "raid" {
-		e.Title = k.Boss + " defeated"
+		e.Title = k.Boss + k.fate()
 		var top []string
 		for i, t := range k.Top {
 			top = append(top, fmt.Sprintf("%d. %s: %s", i+1, t.Name, commas(t.Dmg)))
@@ -416,7 +430,7 @@ func embed(k Kill) *discordgo.MessageEmbed {
 //	Finished by dk
 //	Next up, Chinggis Khan 71,000,000/71,000,000
 func raidText(k Kill) string {
-	text := k.Boss + " defeated"
+	text := k.Boss + k.fate()
 	var drops []string
 	for _, d := range k.Drops {
 		if d.Notable {
@@ -427,7 +441,11 @@ func raidText(k Kill) string {
 		text += ", " + strings.Join(drops, ", ")
 	}
 	if k.Finisher != "" {
-		text += "\nFinished by " + k.Finisher
+		by := "Finished by "
+		if k.fate() != " defeated" {
+			by = "Last hit by " // nobody finished it
+		}
+		text += "\n" + by + k.Finisher
 	}
 	if k.Next != nil {
 		text += fmt.Sprintf("\nNext up, %s %s/%s", k.Next.Name, commas(k.Next.HP), commas(k.Next.HP))

@@ -280,3 +280,13 @@ func TestDefuse(t *testing.T) {
 	assert.Equal(t, "goes for Hyp. \"@​everyone\" and @​here", defuse(`goes for Hyp. "@everyone" and @here`))
 	assert.Equal(t, []discordgo.AllowedMentionType{}, noMentions().Parse)
 }
+
+func TestRaidThatGotAway(t *testing.T) {
+	k := Kill{Kind: "raid", Boss: "Raid boss 2", Finisher: "dk", Outcome: "wounded"}
+	assert.Equal(t, "Raid boss 2 got away wounded\nLast hit by dk", raidText(k))
+	assert.Equal(t, "Raid boss 2 got away wounded", embed(k).Title)
+	k.Outcome, k.Finisher = "escaped", ""
+	assert.Equal(t, "Raid boss 2 got away", raidText(k))
+	k.Outcome = "killed"
+	assert.Equal(t, "Raid boss 2 defeated", raidText(k))
+}
