@@ -44,6 +44,9 @@ type Service struct {
 	APIKey        string
 	YoutubeURL    string
 	YoutubeAPIKey string
+	// Skip, if set, reports messages that another command answers, which the
+	// AI should ignore.
+	Skip func(*discordgo.Message) bool
 }
 
 type Generation struct {
@@ -76,6 +79,9 @@ func invokeCommand(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 	if m.GuildID != mainGuild {
+		return
+	}
+	if serviceConfig.Skip != nil && serviceConfig.Skip(m.Message) {
 		return
 	}
 	if strings.Contains(m.Content, "!reset") {

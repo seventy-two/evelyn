@@ -1,0 +1,154 @@
+package beer
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bwmarrin/discordgo"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type memStore map[string][]byte
+
+func (s memStore) GetValue(key string, v interface{}) (bool, error) {
+	b, ok := s[key]
+	if !ok {
+		return false, nil
+	}
+	return true, json.Unmarshal(b, v)
+}
+
+func (s memStore) SetValue(key string, v interface{}) error {
+	b, err := json.Marshal(v)
+	s[key] = b
+	return err
+}
+
+// discord is a fake Discord API. Every message sent gets the ID "card".
+type discord struct{ requests, bodies []string }
+
+func (d *discord) RoundTrip(req *http.Request) (*http.Response, error) {
+	body := ""
+	if req.Body != nil {
+		b, _ := io.ReadAll(req.Body)
+		body = string(b)
+	}
+	d.requests = append(d.requests, req.Method+" "+strings.TrimPrefix(req.URL.Path, "/api/v9/channels/c/messages"))
+	d.bodies = append(d.bodies, body)
+	return &http.Response{StatusCode: 200, Header: http.Header{}, Request: req,
+		Body: io.NopCloser(strings.NewReader(`{"id":"card"}`))}, nil
+}
+
+func (d *discord) last() string { return d.bodies[len(d.bodies)-1] }
+
+func setup(t *testing.T) (*discordgo.Session, *discord) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"response":{"beers":{"items":[{"beer":{"bid":7,"beer_name":"Old Tom Ginger","beer_label":"http://x/l.png",
+			"beer_abv":6,"beer_style":"Spiced / Herbed Beer","beer_description":"Long blurb","auth_rating":4},
+			"brewery":{"brewery_name":"Robinsons Brewery","country_name":"England"}}]}}}`)
+	}))
+	t.Cleanup(api.Close)
+	d := &discord{}
+	s, _ := discordgo.New("Bot x")
+	s.Client.Transport = d
+	s.State.User = &discordgo.User{ID: "bot"}
+	serviceConfig = &Service{TargetURL: api.URL + "/?q=%s&%s"}
+	ratings = newRatingBook(memStore{})
+	return s, d
+}
+
+func message(user, content, replyTo string) *discordgo.MessageCreate {
+	m := &discordgo.Message{ID: "m", ChannelID: "c", Content: content, Author: &discordgo.User{ID: user, Username: user}}
+	if replyTo != "" {
+		m.MessageReference = &discordgo.MessageReference{MessageID: replyTo, ChannelID: "c"}
+	}
+	return &discordgo.MessageCreate{Message: m}
+}
+
+func TestAskRateAndShow(t *testing.T) {
+	s, d := setup(t)
+	invokeCommand(s, message("megz", "!beer old tom", ""))
+	assert.Contains(t, d.last(), "What do you rate it")
+	assert.NotContains(t, d.last(), "72")
+	assert.NotContains(t, d.last(), "Long blurb")
+
+	// Other people's numbers and ordinary chat aren't ratings.
+	invokeCommand(s, message("slamm", "50", ""))
+	invokeCommand(s, message("megz", "it's 5 quid", ""))
+	invokeCommand(s, message("megz", "2026", ""))
+	require.Len(t, d.requests, 1)
+
+	invokeCommand(s, message("megz", "85", ""))
+	require.Len(t, d.requests, 3)
+	assert.Contains(t, d.requests[1], "PUT /m/reactions/")
+	assert.Equal(t, "PATCH /card", d.requests[2])
+	assert.Contains(t, d.last(), "megz **85**")
+	assert.NotContains(t, d.last(), "What do you rate it")
+
+	// Only the first number counts.
+	invokeCommand(s, message("megz", "12", ""))
+	require.Len(t, d.requests, 3)
+
+	// Someone else sees the rating and is asked for theirs.
+	invokeCommand(s, message("slamm", "!beer old tom", ""))
+	assert.Contains(t, d.last(), "megz **85**")
+	assert.Contains(t, d.last(), "What do you rate it")
+
+	// Asking again doesn't ask for a rating already given, and a stray number
+	// doesn't replace it, but a reply to the card does.
+	invokeCommand(s, message("megz", "!beer old tom", ""))
+	assert.NotContains(t, d.last(), "What do you rate it")
+	n := len(d.requests)
+	invokeCommand(s, message("megz", "3", ""))
+	assert.Len(t, d.requests, n)
+	invokeCommand(s, message("megz", "90", "card"))
+	assert.Contains(t, d.last(), "megz **90**")
+}
+
+func TestReplies(t *testing.T) {
+	s, d := setup(t)
+	now := time.Now()
+	ratings.now = func() time.Time { return now }
+	invokeCommand(s, message("megz", "!beer old tom", ""))
+	now = now.Add(askWindow + time.Minute)
+
+	invokeCommand(s, message("megz", "85", "")) // too late for a bare number
+	invokeCommand(s, message("megz", "85", "other"))
+	invokeCommand(s, message("slamm", "85", "card"))
+	require.Len(t, d.requests, 1)
+	assert.False(t, IsRating(message("slamm", "85", "card").Message))
+	assert.False(t, IsRating(message("megz", "nice", "card").Message))
+
+	assert.True(t, IsRating(message("megz", "101", "card").Message))
+	invokeCommand(s, message("megz", "101", "card"))
+	assert.Contains(t, d.last(), "0 to 100")
+
+	invokeCommand(s, message("megz", "0", "card"))
+	assert.Contains(t, d.last(), "megz **0**")
+}
+
+func TestParseScore(t *testing.T) {
+	for in, want := range map[string]int{"0": 0, " 85 ": 85, "85%": 85, "85/100": 85, "150": 150} {
+		got, ok := parseScore(in)
+		assert.True(t, ok, in)
+		assert.Equal(t, want, got, in)
+	}
+	for _, in := range []string{"", "-1", "7.5", "8/10", "85 ish", "12345"} {
+		_, ok := parseScore(in)
+		assert.False(t, ok, in)
+	}
+}
+
+func TestEmbed(t *testing.T) {
+	e := embed(beer{Name: "X", Style: "IPA", ABV: 5.5, Brewery: "B", Country: "Wales"},
+		map[string]rating{"1": {Name: "a", Score: 60}, "2": {Name: "b", Score: 80}}, "3")
+	assert.Equal(t, "IPA · 5.5%\nB, Wales\n🍺 b **80** · a **60**", e.Description)
+	assert.Nil(t, e.Thumbnail)
+	assert.NotNil(t, e.Footer)
+}

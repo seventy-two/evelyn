@@ -4,6 +4,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/seventy-two/evelyn/commands/beer"
 	"github.com/seventy-two/evelyn/commands/dictionary"
 	"github.com/seventy-two/evelyn/commands/slop"
 	"github.com/seventy-two/evelyn/commands/stocks"
@@ -33,7 +34,7 @@ type serviceConfig struct {
 	urbanAPI      *service.Service
 	nflAPI        *service.Service
 	stocksAPI     *stocks.Service
-	beerAPI       *service.Service
+	beerAPI       *beer.Service
 	quotesAPI     *service.Service
 	bingAPI       *service.Service
 	generationAPI *generation.Service
@@ -209,7 +210,7 @@ func main() {
 				EnvVar: "URBAN_DICT_URL",
 			}),
 		},
-		beerAPI: &service.Service{
+		beerAPI: &beer.Service{
 			TargetURL: *app.String(cli.StringOpt{
 				Name:   "BeerAPIURL",
 				Value:  "https://api.untappd.com/v4/search/beer?q=%s&%s",

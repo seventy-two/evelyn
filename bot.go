@@ -107,6 +107,7 @@ func registerServices(dg *discordgo.Session, services *serviceConfig, dbPath str
 		router.Add(math.SlashCommands()...)
 	}
 	if services.beerAPI != nil {
+		services.beerAPI.Store = db
 		beer.RegisterService(dg, services.beerAPI)
 		router.Add(beer.SlashCommands()...)
 	}
@@ -118,6 +119,7 @@ func registerServices(dg *discordgo.Session, services *serviceConfig, dbPath str
 		bing.RegisterService(dg, services.bingAPI)
 	}
 	if services.generationAPI != nil {
+		services.generationAPI.Skip = beer.IsRating
 		generation.RegisterService(dg, services.generationAPI)
 		router.Add(generation.SlashCommands()...)
 	}

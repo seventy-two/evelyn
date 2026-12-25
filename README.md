@@ -56,7 +56,7 @@ Quotes and movers come from CNBC, symbol search and exchange rates from
 | --- | --- |
 | `!wa <question>` | Answer from [Wolfram Alpha](https://products.wolframalpha.com/api/). |
 | `!nfl` | This week's NFL scores and upcoming games, from ESPN. |
-| `!beer <name>` | Beer details from [Untappd](https://untappd.com/api/docs). |
+| `!beer <name>` | Beer details from [Untappd](https://untappd.com/api/docs), with everyone's ratings. It asks for yours: send a number from 0 to 100 within 15 minutes, or reply to the card at any time. |
 | `!qotd` | Quote of the day from [ZenQuotes](https://zenquotes.io/). |
 | `!help` | List commands. |
 
