@@ -3,20 +3,25 @@
 package beer
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
-	"net/url"
+	"math"
+	"net/http"
+	neturl "net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
-	"github.com/seventy-two/Cara/web"
 	log "github.com/sirupsen/logrus"
 )
 
 // Service configures the beer command.
 type Service struct {
 	APIKey    string
-	TargetURL string
+	TargetURL string // search, taking the query and key
+	InfoURL   string // one beer, taking its ID and key
 	Store     Store
 }
 
@@ -24,6 +29,11 @@ var (
 	serviceConfig *Service
 	ratings       *ratingBook
 )
+
+// maxMatches is how many search results a card can switch between.
+const maxMatches = 10
+
+var httpClient = &http.Client{Timeout: 10 * time.Second}
 
 type beerItem struct {
 	Beer struct {
@@ -51,6 +61,15 @@ type beerResult struct {
 	} `json:"response"`
 }
 
+type infoResult struct {
+	Response struct {
+		Beer struct {
+			RatingScore float64 `json:"rating_score"`
+			RatingCount int     `json:"rating_count"`
+		} `json:"beer"`
+	} `json:"response"`
+}
+
 // beer is what a card shows. It is stored with each card so that the card can
 // be redrawn when it's rated.
 type beer struct {
@@ -62,16 +81,23 @@ type beer struct {
 	Brewery string  `json:"brewery"`
 	Country string  `json:"country"`
 	Desc    string  `json:"desc"`
+	// Average is the Untappd average out of 100, or 0 if unknown.
+	Average int `json:"average"`
 }
 
 func getBeers(query string) ([]beer, error) {
 	results := &beerResult{}
-	err := web.GetJSON(fmt.Sprintf(serviceConfig.TargetURL, url.QueryEscape(query), serviceConfig.APIKey), results)
+	err := getJSON(fmt.Sprintf(serviceConfig.TargetURL, neturl.QueryEscape(query), serviceConfig.APIKey), results)
 	if err != nil {
 		return nil, err
 	}
 	var beers []beer
+	seen := map[int]bool{}
 	for _, b := range append(results.Response.Beers.Items, results.Response.Homebrew.Items...) {
+		if seen[b.Beer.Bid] || len(beers) == maxMatches {
+			continue
+		}
+		seen[b.Beer.Bid] = true
 		beers = append(beers, beer{
 			ID:      b.Beer.Bid,
 			Name:    b.Beer.BeerName,
@@ -86,11 +112,44 @@ func getBeers(query string) ([]beer, error) {
 	return beers, nil
 }
 
+// getJSON fetches url into v. Its errors never include the URL, which has the
+// API key in it.
+func getJSON(url string, v interface{}) error {
+	resp, err := httpClient.Get(url)
+	if err != nil {
+		var ue *neturl.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("contacting Untappd: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Untappd returned %s", resp.Status)
+	}
+	return json.NewDecoder(resp.Body).Decode(v)
+}
+
+// average returns a beer's average Untappd rating out of 100, or 0 if it has
+// none or it can't be fetched: a card is still worth showing without it.
+func average(beerID int) int {
+	res := &infoResult{}
+	if err := getJSON(fmt.Sprintf(serviceConfig.InfoURL, beerID, serviceConfig.APIKey), res); err != nil {
+		log.Errorf("beer: fetching average: %s", err)
+		return 0
+	}
+	if res.Response.Beer.RatingCount == 0 {
+		return 0
+	}
+	return int(math.Round(res.Response.Beer.RatingScore * 20)) // out of 5
+}
+
 // RegisterService registers the beer service
 func RegisterService(dg *discordgo.Session, config *Service) {
 	serviceConfig = config
 	ratings = newRatingBook(config.Store)
 	dg.AddHandler(invokeCommand)
+	dg.AddHandler(pick)
 }
 
 func invokeCommand(s *discordgo.Session, m *discordgo.MessageCreate) {
@@ -116,17 +175,22 @@ func invokeCommand(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 
 	b := beers[0]
+	b.Average = average(b.ID)
+	c := card{UserID: m.Author.ID, Beer: b, Matches: beers}
 	given, err := ratings.forBeer(b.ID)
 	if err != nil {
 		log.Errorf("beer: reading ratings: %s", err)
 	}
-	msg, err := s.ChannelMessageSendEmbed(m.ChannelID, embed(b, given, m.Author.ID))
+	msg, err := s.ChannelMessageSendComplex(m.ChannelID, &discordgo.MessageSend{
+		Embeds:     []*discordgo.MessageEmbed{embed(b, given, m.Author.ID)},
+		Components: picker(c),
+	})
 	if err != nil {
 		log.Errorf("beer: sending card: %s", err)
 		return
 	}
 	_, rated := given[m.Author.ID]
-	if err := ratings.ask(msg.ID, m.ChannelID, m.Author.ID, b, !rated); err != nil {
+	if err := ratings.ask(msg.ID, m.ChannelID, c, !rated); err != nil {
 		log.Errorf("beer: saving card: %s", err)
 	}
 }
@@ -150,7 +214,18 @@ func rate(s *discordgo.Session, m *discordgo.MessageCreate) {
 	if err := s.MessageReactionAdd(m.ChannelID, m.ID, "🍺"); err != nil {
 		log.Errorf("beer: reacting: %s", err)
 	}
-	if _, err := s.ChannelMessageEditEmbed(m.ChannelID, cardID, embed(c.Beer, given, c.UserID)); err != nil {
+	// Being rated settles which beer it is, so the picker goes.
+	redraw(s, m.ChannelID, cardID, c, given, nil)
+}
+
+func redraw(s *discordgo.Session, channelID, cardID string, c card, given map[string]rating, components []discordgo.MessageComponent) {
+	if components == nil {
+		components = []discordgo.MessageComponent{} // removes them; null would not
+	}
+	edit := discordgo.NewMessageEdit(channelID, cardID)
+	edit.Embeds = &[]*discordgo.MessageEmbed{embed(c.Beer, given, c.UserID)}
+	edit.Components = &components
+	if _, err := s.ChannelMessageEditComplex(edit); err != nil {
 		log.Errorf("beer: updating card: %s", err)
 	}
 }
@@ -164,6 +239,9 @@ func embed(b beer, given map[string]rating, askerID string) *discordgo.MessageEm
 	}
 	if b.ABV > 0 {
 		details = append(details, strconv.FormatFloat(b.ABV, 'f', -1, 64)+"%")
+	}
+	if b.Average > 0 {
+		details = append(details, fmt.Sprintf("Untappd %d", b.Average))
 	}
 	brewery := b.Brewery
 	if b.Country != "" {

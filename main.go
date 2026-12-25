@@ -216,6 +216,11 @@ func main() {
 				Value:  "https://api.untappd.com/v4/search/beer?q=%s&%s",
 				EnvVar: "BEER_API_URL",
 			}),
+			InfoURL: *app.String(cli.StringOpt{
+				Name:   "BeerInfoURL",
+				Value:  "https://api.untappd.com/v4/beer/info/%d?compact=true&%s",
+				EnvVar: "BEER_INFO_URL",
+			}),
 			APIKey: *app.String(cli.StringOpt{
 				Name:   "BeerAPIKey",
 				Value:  "",

@@ -49,16 +49,22 @@ func (d *discord) last() string { return d.bodies[len(d.bodies)-1] }
 
 func setup(t *testing.T) (*discordgo.Session, *discord) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/info/") {
+			score := map[string]string{"/info/7": "3.28582", "/info/8": "4.1"}[r.URL.Path]
+			io.WriteString(w, `{"response":{"beer":{"rating_count":9,"rating_score":`+score+`}}}`)
+			return
+		}
 		io.WriteString(w, `{"response":{"beers":{"items":[{"beer":{"bid":7,"beer_name":"Old Tom Ginger","beer_label":"http://x/l.png",
 			"beer_abv":6,"beer_style":"Spiced / Herbed Beer","beer_description":"Long blurb","auth_rating":4},
-			"brewery":{"brewery_name":"Robinsons Brewery","country_name":"England"}}]}}}`)
+			"brewery":{"brewery_name":"Robinsons Brewery","country_name":"England"}},
+			{"beer":{"bid":8,"beer_name":"Ginger Tom","beer_style":"Bitter"},"brewery":{"brewery_name":"Brass Castle"}}]}}}`)
 	}))
 	t.Cleanup(api.Close)
 	d := &discord{}
 	s, _ := discordgo.New("Bot x")
 	s.Client.Transport = d
 	s.State.User = &discordgo.User{ID: "bot"}
-	serviceConfig = &Service{TargetURL: api.URL + "/?q=%s&%s"}
+	serviceConfig = &Service{TargetURL: api.URL + "/?q=%s&%s", InfoURL: api.URL + "/info/%d?%s"}
 	ratings = newRatingBook(memStore{})
 	return s, d
 }
@@ -75,7 +81,7 @@ func TestAskRateAndShow(t *testing.T) {
 	s, d := setup(t)
 	invokeCommand(s, message("megz", "!beer old tom", ""))
 	assert.Contains(t, d.last(), "What do you rate it")
-	assert.NotContains(t, d.last(), "72")
+	assert.Contains(t, d.last(), "Untappd 66")
 	assert.Contains(t, d.last(), "Long blurb")
 
 	// Other people's numbers and ordinary chat aren't ratings.
@@ -88,6 +94,7 @@ func TestAskRateAndShow(t *testing.T) {
 	require.Len(t, d.requests, 3)
 	assert.Contains(t, d.requests[1], "PUT /m/reactions/")
 	assert.Equal(t, "PATCH /card", d.requests[2])
+	assert.Contains(t, d.last(), `"components":[]`)
 	assert.Contains(t, d.last(), "Long blurb")
 	assert.Contains(t, d.last(), "megz **85**")
 	assert.NotContains(t, d.last(), "What do you rate it")
@@ -156,4 +163,52 @@ func TestEmbed(t *testing.T) {
 	e = embed(beer{Name: "X"}, nil, "3")
 	assert.Nil(t, e.Thumbnail)
 	assert.NotNil(t, e.Footer)
+}
+
+func choose(user, value string) *discordgo.InteractionCreate {
+	return &discordgo.InteractionCreate{Interaction: &discordgo.Interaction{
+		ID: "1", Token: "tok", Type: discordgo.InteractionMessageComponent, ChannelID: "c",
+		Message: &discordgo.Message{ID: "card"}, Member: &discordgo.Member{User: &discordgo.User{ID: user}},
+		Data: discordgo.MessageComponentInteractionData{CustomID: pickerID, Values: []string{value}},
+	}}
+}
+
+func TestPick(t *testing.T) {
+	s, d := setup(t)
+	invokeCommand(s, message("megz", "!beer ginger tom", ""))
+	assert.Contains(t, d.last(), `"label":"Ginger Tom","value":"8","description":"Brass Castle · Bitter"`)
+	assert.NotContains(t, d.last(), `"value":"7"`)
+
+	pick(s, choose("slamm", "8"))
+	assert.Contains(t, d.last(), "Only the person")
+	pick(s, choose("megz", "99"))
+	assert.Contains(t, d.last(), "Couldn't find")
+
+	pick(s, choose("megz", "8"))
+	assert.Equal(t, "PATCH /card", d.requests[len(d.requests)-1])
+	assert.Contains(t, d.last(), `"title":"Ginger Tom"`)
+	assert.Contains(t, d.last(), "Untappd 82")
+	assert.Contains(t, d.last(), `"value":"7"`)
+
+	// The rating goes to the beer that was picked.
+	invokeCommand(s, message("megz", "85", ""))
+	given, _ := ratings.forBeer(8)
+	assert.Equal(t, 85, given["megz"].Score)
+	given, _ = ratings.forBeer(7)
+	assert.Empty(t, given)
+}
+
+func TestErrorsHideTheKey(t *testing.T) {
+	setup(t)
+	serviceConfig.TargetURL = "http://127.0.0.1:1/?q=%s&%s"
+	serviceConfig.APIKey = "sekrit"
+	_, err := getBeers("x")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "sekrit")
+	assert.Zero(t, func() int { serviceConfig.InfoURL = "http://127.0.0.1:1/%d?%s"; return average(7) }())
+}
+
+func TestTruncate(t *testing.T) {
+	assert.Equal(t, "é", truncate("é"))
+	assert.Len(t, []rune(truncate(strings.Repeat("é", 200))), maxOptionLen)
 }

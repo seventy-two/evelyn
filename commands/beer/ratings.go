@@ -38,6 +38,8 @@ type rating struct {
 type card struct {
 	UserID string `json:"user_id"`
 	Beer   beer   `json:"beer"`
+	// Matches are the search results the card can switch between.
+	Matches []beer `json:"matches,omitempty"`
 }
 
 type question struct {
@@ -70,13 +72,12 @@ func (r *ratingBook) forBeer(beerID int) (map[string]rating, error) {
 	return given, err
 }
 
-// ask records a posted card. With wait set, the user's next bare number in the
+// ask records a card that was posted or switched to another beer. With wait set, the user's next bare number in the
 // channel answers it too; otherwise only a reply to the card does, so that a
 // stray number can't replace a rating they've already given.
-func (r *ratingBook) ask(messageID, channelID, userID string, b beer, wait bool) error {
-	c := card{UserID: userID, Beer: b}
+func (r *ratingBook) ask(messageID, channelID string, c card, wait bool) error {
 	r.mu.Lock()
-	key := channelID + ":" + userID
+	key := channelID + ":" + c.UserID
 	delete(r.waiting, key)
 	if wait {
 		r.waiting[key] = question{cardID: messageID, card: c, asked: r.now()}
@@ -122,13 +123,19 @@ func (r *ratingBook) match(m *discordgo.Message) (string, card, int, bool) {
 
 // repliedCard returns the card m replies to, if m's author asked for it.
 func (r *ratingBook) repliedCard(m *discordgo.Message) (card, bool) {
+	c, found := r.card(m.MessageReference.MessageID)
+	return c, found && c.UserID == m.Author.ID
+}
+
+// card returns the card posted as messageID.
+func (r *ratingBook) card(messageID string) (card, bool) {
 	var c card
-	found, err := r.store.GetValue(cardKey(m.MessageReference.MessageID), &c)
+	found, err := r.store.GetValue(cardKey(messageID), &c)
 	if err != nil {
 		log.Errorf("beer: reading card: %s", err)
 		return card{}, false
 	}
-	return c, found && c.UserID == m.Author.ID
+	return c, found
 }
 
 // save stores a score from the person who asked for c and returns all of the
