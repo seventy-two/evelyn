@@ -76,7 +76,7 @@ func TestAskRateAndShow(t *testing.T) {
 	invokeCommand(s, message("megz", "!beer old tom", ""))
 	assert.Contains(t, d.last(), "What do you rate it")
 	assert.NotContains(t, d.last(), "72")
-	assert.NotContains(t, d.last(), "Long blurb")
+	assert.Contains(t, d.last(), "Long blurb")
 
 	// Other people's numbers and ordinary chat aren't ratings.
 	invokeCommand(s, message("slamm", "50", ""))
@@ -88,6 +88,7 @@ func TestAskRateAndShow(t *testing.T) {
 	require.Len(t, d.requests, 3)
 	assert.Contains(t, d.requests[1], "PUT /m/reactions/")
 	assert.Equal(t, "PATCH /card", d.requests[2])
+	assert.Contains(t, d.last(), "Long blurb")
 	assert.Contains(t, d.last(), "megz **85**")
 	assert.NotContains(t, d.last(), "What do you rate it")
 
@@ -149,6 +150,10 @@ func TestEmbed(t *testing.T) {
 	e := embed(beer{Name: "X", Style: "IPA", ABV: 5.5, Brewery: "B", Country: "Wales"},
 		map[string]rating{"1": {Name: "a", Score: 60}, "2": {Name: "b", Score: 80}}, "3")
 	assert.Equal(t, "IPA · 5.5%\nB, Wales\n🍺 b **80** · a **60**", e.Description)
+	e = embed(beer{Style: "IPA", Brewery: "B", Desc: "Hoppy."}, map[string]rating{"1": {Name: "a", Score: 60}}, "1")
+	assert.Equal(t, "IPA\nB\n\nHoppy.\n\n🍺 a **60**", e.Description)
+	assert.Nil(t, e.Footer)
+	e = embed(beer{Name: "X"}, nil, "3")
 	assert.Nil(t, e.Thumbnail)
 	assert.NotNil(t, e.Footer)
 }

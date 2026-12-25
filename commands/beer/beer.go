@@ -27,11 +27,12 @@ var (
 
 type beerItem struct {
 	Beer struct {
-		Bid       int     `json:"bid"`
-		BeerName  string  `json:"beer_name"`
-		BeerLabel string  `json:"beer_label"`
-		BeerAbv   float64 `json:"beer_abv"`
-		BeerStyle string  `json:"beer_style"`
+		Bid             int     `json:"bid"`
+		BeerName        string  `json:"beer_name"`
+		BeerLabel       string  `json:"beer_label"`
+		BeerAbv         float64 `json:"beer_abv"`
+		BeerStyle       string  `json:"beer_style"`
+		BeerDescription string  `json:"beer_description"`
 	} `json:"beer"`
 	Brewery struct {
 		BreweryName string `json:"brewery_name"`
@@ -60,6 +61,7 @@ type beer struct {
 	Style   string  `json:"style"`
 	Brewery string  `json:"brewery"`
 	Country string  `json:"country"`
+	Desc    string  `json:"desc"`
 }
 
 func getBeers(query string) ([]beer, error) {
@@ -78,6 +80,7 @@ func getBeers(query string) ([]beer, error) {
 			Style:   b.Beer.BeerStyle,
 			Brewery: b.Brewery.BreweryName,
 			Country: b.Brewery.CountryName,
+			Desc:    strings.TrimSpace(b.Beer.BeerDescription),
 		})
 	}
 	return beers, nil
@@ -152,7 +155,7 @@ func rate(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 }
 
-// embed draws a beer's card: a line of details, everyone's ratings, and a
+// embed draws a beer's card: its details and description, everyone's ratings, and a
 // question for the person who asked if they haven't rated it.
 func embed(b beer, given map[string]rating, askerID string) *discordgo.MessageEmbed {
 	var details []string
@@ -167,7 +170,13 @@ func embed(b beer, given map[string]rating, askerID string) *discordgo.MessageEm
 		brewery = strings.TrimPrefix(brewery+", "+b.Country, ", ")
 	}
 	lines := []string{strings.Join(details, " · "), brewery}
+	if b.Desc != "" {
+		lines = append(lines, "", b.Desc)
+	}
 	if len(given) > 0 {
+		if b.Desc != "" {
+			lines = append(lines, "")
+		}
 		lines = append(lines, "🍺 "+ratingLine(given))
 	}
 
